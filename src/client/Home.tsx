@@ -5,6 +5,8 @@ import { ChevronRight, Users } from 'lucide-react';
 import { isValidName, MAX_PLAYERS, NAME_MAX } from '../shared/game';
 import { store, token, type Session } from './session';
 
+const NAME_RULE = `Escribe un nombre de 2 a ${NAME_MAX} caracteres`;
+
 interface OpenRoom {
   code: string;
   hostName: string;
@@ -26,6 +28,9 @@ export default function Home({ notice, initialCode, onEnter }: Props) {
   const [busy, setBusy] = useState(false);
   const [rooms, setRooms] = useState<OpenRoom[] | null>(null);
   const nameInput = useRef<HTMLInputElement>(null);
+  const askName = useRef<HTMLDialogElement>(null);
+  const afterName = useRef<(player: string) => void>(() => {});
+  const [askError, setAskError] = useState('');
 
   // Salas abiertas: refresco cada 5 s mientras la pestaña está visible.
   useEffect(() => {
@@ -53,9 +58,29 @@ export default function Home({ notice, initialCode, onEnter }: Props) {
       store.set('name', name.trim());
       return name.trim();
     }
-    setNameError(`Escribe un nombre de 2 a ${NAME_MAX} caracteres`);
+    setNameError(NAME_RULE);
     nameInput.current?.focus();
     return null;
+  };
+
+  /** Para entrar en una sala: con nombre válido sigue; si no, lo pide en una ventana y sigue al aceptarla. */
+  const withName = (next: (player: string) => void) => {
+    const typed = name.trim();
+    if (isValidName(name)) {
+      store.set('name', name.trim());
+      return next(name.trim());
+    }
+    afterName.current = next;
+    setAskError(typed ? NAME_RULE : '');
+    askName.current?.showModal();
+  };
+
+  const confirmName = (e: FormEvent) => {
+    e.preventDefault();
+    if (!isValidName(name)) return setAskError(NAME_RULE);
+    store.set('name', name.trim());
+    askName.current?.close();
+    afterName.current(name.trim());
   };
 
   const create = async () => {
@@ -80,16 +105,12 @@ export default function Home({ notice, initialCode, onEnter }: Props) {
 
   const join = (e: FormEvent) => {
     e.preventDefault();
-    const player = validName();
-    if (!player) return;
     if (!/^[A-Z0-9]{6}$/.test(code)) return setCodeError('El código tiene 6 letras o números');
-    onEnter({ code, name: player, mode: 'join' });
+    withName((player) => onEnter({ code, name: player, mode: 'join' }));
   };
 
-  const request = (room: OpenRoom) => {
-    const player = validName();
-    if (player) onEnter({ code: room.code, name: player, mode: 'request' });
-  };
+  const request = (room: OpenRoom) =>
+    withName((player) => onEnter({ code: room.code, name: player, mode: 'request' }));
 
   return (
     <main className="mx-auto flex max-w-md flex-col gap-4 px-4 py-6">
@@ -190,6 +211,45 @@ export default function Home({ notice, initialCode, onEnter }: Props) {
           </ul>
         )}
       </section>
+
+      {/* Nombre al entrar en una sala sin haberlo escrito. Al abrirse, el foco va al campo. */}
+      <dialog
+        ref={askName}
+        className="m-auto w-[calc(100%-2rem)] max-w-sm bg-transparent backdrop:bg-ink/60"
+        aria-labelledby="ask-title"
+        onClose={() => setAskError('')}
+      >
+        <form className="card text-ink" onSubmit={confirmName} noValidate>
+          <h2 id="ask-title" className="text-lg font-bold">
+            ¿Cómo te llamas?
+          </h2>
+          <p className="text-muted mb-3 text-sm">Así te verán los demás en la sala.</p>
+          <input
+            className="input"
+            value={name}
+            onChange={(e) => {
+              setName(e.target.value);
+              setAskError('');
+            }}
+            maxLength={NAME_MAX}
+            autoComplete="nickname"
+            aria-label="Tu nombre"
+            aria-invalid={!!askError}
+            aria-describedby={askError ? 'ask-error' : undefined}
+          />
+          {askError && (
+            <p id="ask-error" className="text-accent mt-1 text-sm font-semibold" role="alert">
+              {askError}
+            </p>
+          )}
+          <div className="mt-4 flex gap-2">
+            <button type="button" className="btn btn-ghost flex-1" onClick={() => askName.current?.close()}>
+              Cancelar
+            </button>
+            <button className="btn btn-accent flex-1">Entrar</button>
+          </div>
+        </form>
+      </dialog>
     </main>
   );
 }
